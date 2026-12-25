@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f3f3ee" />
+    <meta name="description" content="An offline-first flashcard and spaced-repetition study app." />
+    <title>Recall Garden</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='8' y='8' width='48' height='48' rx='16' fill='%233f765b'/%3E%3Cpath d='M32 46V27m0 8c-10 0-14-6-14-13 9 0 14 4 14 13Zm0-4c0-10 6-15 14-15 0 9-5 15-14 15Z' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <aside class="sidebar">
+        <a class="brand" href="#" aria-label="Recall Garden home">
+          <span class="brand-icon" aria-hidden="true">✳</span>
+          <span>Recall <em>Garden</em></span>
+        </a>
+
+        <p class="nav-label">YOUR STUDY SPACE</p>
+        <nav class="nav" aria-label="Main navigation">
+          <button class="nav-item active" type="button" data-view="review" aria-label="Review">
+            <span class="nav-icon" aria-hidden="true">◉</span><span>Review</span><span class="nav-count" id="dueNavCount">0</span>
+          </button>
+          <button class="nav-item" type="button" data-view="library" aria-label="Library">
+            <span class="nav-icon" aria-hidden="true">▤</span><span>Library</span>
+          </button>
+          <button class="nav-item" type="button" data-view="progress" aria-label="Progress">
+            <span class="nav-icon" aria-hidden="true">▥</span><span>Progress</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-bottom">
+          <div class="privacy-note"><span aria-hidden="true">⌑</span><span>Your study data stays<br />on this device.</span></div>
+          <button class="side-action" id="exportButton" type="button">↗ <span>Export backup</span></button>
+          <label class="side-action import-label" for="importInput">↙ <span>Import backup</span></label>
+          <input id="importInput" type="file" accept="application/json,.json" hidden />
+          <p class="version-label">A little practice, often.</p>
+        </div>
+      </aside>
+
+      <section class="workspace">
+        <header class="page-header">
+          <div>
+            <p class="eyebrow" id="headerEyebrow">YOUR STUDY SPACE</p>
+            <h1 id="pageTitle">Learn what sticks.</h1>
+            <p class="page-subtitle" id="pageSubtitle">Small steps grow into lasting knowledge.</p>
+          </div>
+          <div class="header-date" id="headerDate"></div>
+        </header>
+
+        <section class="stats-row" aria-label="Study overview">
+          <article class="stat-card due-stat">
+            <span class="stat-icon" aria-hidden="true">✳</span>
+            <div><span class="stat-value" id="dueStat">0</span><span class="stat-caption">ready to review</span></div>
+            <span class="stat-footnote">cards waiting</span>
+          </article>
+          <article class="stat-card">
+            <span class="stat-icon library-icon" aria-hidden="true">▤</span>
+            <div><span class="stat-value" id="totalStat">0</span><span class="stat-caption">in your library</span></div>
+            <span class="stat-footnote">cards planted</span>
+          </article>
+          <article class="stat-card">
+            <span class="stat-icon progress-icon" aria-hidden="true">↗</span>
+            <div><span class="stat-value" id="todayStat">0</span><span class="stat-caption">reviewed today</span></div>
+            <span class="stat-footnote">one step at a time</span>
+          </article>
+        </section>
+
+        <section class="view-panel" id="reviewView" aria-label="Review cards">
+          <div class="panel-heading">
+            <div><p class="eyebrow">DAILY PRACTICE</p><h2>Today's review</h2></div>
+            <span class="session-count" id="sessionCount"></span>
+          </div>
+          <div id="reviewContent"></div>
+        </section>
+
+        <section class="view-panel hidden" id="libraryView" aria-label="Flashcard library">
+          <div class="panel-heading">
+            <div><p class="eyebrow">YOUR COLLECTION</p><h2>Build your library</h2></div>
+            <span class="session-count" id="libraryCount"></span>
+          </div>
+          <div class="library-layout">
+            <div class="library-main">
+              <div class="library-toolbar">
+                <input id="searchInput" type="search" placeholder="Search your cards..." aria-label="Search flashcards" />
+                <select id="deckFilter" aria-label="Filter by deck"><option value="">All subjects</option></select>
+              </div>
+              <div class="card-list" id="cardList"></div>
+            </div>
+            <aside class="create-card">
+              <p class="eyebrow">ADD A FLASHCARD</p>
+              <h3>Plant a new idea</h3>
+              <form id="cardForm">
+                <label for="deckInput">Subject or deck</label>
+                <input id="deckInput" type="text" maxlength="40" placeholder="e.g. Biology" value="General" />
+                <label for="questionInput">Question</label>
+                <textarea id="questionInput" maxlength="500" placeholder="What do you want to remember?" required></textarea>
+                <label for="answerInput">Answer</label>
+                <textarea id="answerInput" maxlength="1000" placeholder="Write the answer in your own words..." required></textarea>
+                <button class="primary-button" type="submit">Add to library <span aria-hidden="true">↗</span></button>
+              </form>
+              <details class="bulk-import">
+                <summary>Make cards from notes</summary>
+                <p>One card per line, with <code>::</code> between question and answer.</p>
+                <textarea id="bulkInput" placeholder="What is mitosis? :: Cell division that creates two identical cells.&#10;What is meiosis? :: Cell division that creates four haploid cells."></textarea>
+                <button class="secondary-button" id="bulkButton" type="button">Create cards</button>
+              </details>
+            </aside>
+          </div>
+        </section>
+
+        <section class="view-panel hidden" id="progressView" aria-label="Study progress">
+          <div class="panel-heading">
+            <div><p class="eyebrow">YOUR MOMENTUM</p><h2>Practice adds up</h2></div>
+          </div>
+          <div class="progress-layout">
+            <article class="progress-card">
+              <p class="eyebrow">LAST 7 DAYS</p>
+              <h3>Your review rhythm</h3>
+              <div class="week-chart" id="weekChart"></div>
+            </article>
+            <article class="progress-card">
+              <p class="eyebrow">GROWING EDGES</p>
+              <h3>Topics to revisit</h3>
+              <p class="weak-intro">Decks with more “Again” ratings could use another pass.</p>
+              <div id="weakDecks" class="weak-decks"></div>
+            </article>
+          </div>
+          <div class="progress-summary" id="progressSummary"></div>
+        </section>
+
+        <footer class="footer-note"><span class="footer-flower">✳</span> Keep showing up. The rest will grow.</footer>
+      </section>
+    </main>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="app.js"></script>
+  </body>
+</html>
