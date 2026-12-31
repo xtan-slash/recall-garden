@@ -1,4 +1,6 @@
 const STORAGE_KEY = "recall-garden-v1";
+const UNREADABLE_KEY = `${STORAGE_KEY}-unreadable`;
+const RATINGS = ["again", "hard", "good", "easy"];
 
 const views = {
   review: document.querySelector("#reviewView"),
@@ -19,9 +21,19 @@ const libraryCount = document.querySelector("#libraryCount");
 const searchInput = document.querySelector("#searchInput");
 const deckFilter = document.querySelector("#deckFilter");
 const toast = document.querySelector("#toast");
+const reviewDeckSelect = document.querySelector("#reviewDeck");
+const importInput = document.querySelector("#importInput");
+const cardForm = document.querySelector("#cardForm");
+const deckInput = document.querySelector("#deckInput");
+const questionInput = document.querySelector("#questionInput");
+const answerInput = document.querySelector("#answerInput");
 
-const today = localDate();
+let loadNotice = "";
 let data = loadData();
+let reviewDeck = "";
+let editingId = null;
+let deckBeforeEdit = "General";
+let lastSignature = "";
 let currentView = "review";
 let activeCardId = null;
 let isFlipped = false;
@@ -42,32 +54,84 @@ function normalizeDueAt(value) {
   return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : new Date().toISOString();
 }
 
+// A function declaration, because loadData() runs before this line is reached.
+function isCard(card) {
+  return Boolean(card) && typeof card.question === "string" && typeof card.answer === "string";
+}
+
+function normalizeCard(card) {
+  return {
+    id: String(card.id || createId()),
+    deck: typeof card.deck === "string" && card.deck.trim() ? card.deck.trim() : "General",
+    question: card.question,
+    answer: card.answer,
+    dueAt: normalizeDueAt(card.dueAt),
+    interval: Math.max(0, Number(card.interval) || 0),
+    ease: Math.min(3, Math.max(1.3, Number(card.ease) || 2.5)),
+    reviews: Math.max(0, Number(card.reviews) || 0),
+    lapses: Math.max(0, Number(card.lapses) || 0),
+    createdAt: card.createdAt || new Date().toISOString(),
+    ...(typeof card.updatedAt === "string" ? { updatedAt: card.updatedAt } : {}),
+  };
+}
+
 function loadData() {
+  let raw = null;
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if (!saved || !Array.isArray(saved.cards)) return { cards: [], history: [] };
+    raw = localStorage.getItem(STORAGE_KEY);
+    if (raw === null) return { cards: [], history: [] };
+    const saved = JSON.parse(raw);
+    if (!saved || !Array.isArray(saved.cards)) throw new Error("Unreadable study data");
     return {
-      cards: saved.cards.filter((card) => card && typeof card.question === "string" && typeof card.answer === "string").map((card) => ({
-        id: String(card.id || createId()),
-        deck: typeof card.deck === "string" && card.deck.trim() ? card.deck.trim() : "General",
-        question: card.question,
-        answer: card.answer,
-        dueAt: normalizeDueAt(card.dueAt),
-        interval: Math.max(0, Number(card.interval) || 0),
-        ease: Math.min(3, Math.max(1.3, Number(card.ease) || 2.5)),
-        reviews: Math.max(0, Number(card.reviews) || 0),
-        lapses: Math.max(0, Number(card.lapses) || 0),
-        createdAt: card.createdAt || new Date().toISOString(),
-      })),
+      cards: saved.cards.filter(isCard).map(normalizeCard),
       history: Array.isArray(saved.history) ? saved.history.filter((entry) => entry && typeof entry.day === "string") : [],
     };
-  } catch {
+  } catch (error) {
+    console.error(error);
+    // Keep a copy before the next save writes over it.
+    if (raw) {
+      try {
+        localStorage.setItem(UNREADABLE_KEY, raw);
+        loadNotice = "Saved cards couldn’t be read. A copy was kept in this browser.";
+      } catch {
+        loadNotice = "Saved cards couldn’t be read.";
+      }
+    }
     return { cards: [], history: [] };
   }
 }
 
 function saveData() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch (error) {
+    console.error(error);
+    // Deferred so it replaces the caller's success message.
+    window.setTimeout(() => showToast("Couldn’t save in this browser. Export a backup now."), 0);
+  }
+}
+
+// One source of truth for both the button labels and the saved schedule.
+function schedule(card, rating, now = new Date()) {
+  const { interval, ease } = card;
+  if (rating === "again") {
+    // A forgotten card starts its intervals over.
+    return { interval: 0, ease: Math.max(1.3, ease - 0.2), dueAt: new Date(now.getTime() + 10 * 60 * 1000) };
+  }
+  let days;
+  let nextEase = ease;
+  if (rating === "hard") {
+    days = Math.max(1, Math.round(Math.max(1, interval) * 1.2));
+    nextEase = Math.max(1.3, ease - 0.15);
+  } else if (rating === "good") {
+    days = interval < 1 ? 1 : Math.max(interval + 1, Math.round(interval * ease));
+  } else {
+    days = interval < 1 ? 4 : Math.max(4, Math.round(interval * ease * 1.3));
+    nextEase = Math.min(3, ease + 0.15);
+  }
+  // Due from the start of that day, not at the same clock time.
+  const dueAt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
+  return { interval: days, ease: nextEase, dueAt };
 }
 
 function escapeHtml(value) {
@@ -79,9 +143,10 @@ function escapeHtml(value) {
     .replaceAll("'", "&#39;");
 }
 
-function getDueCards() {
+function getDueCards(deck = "") {
   const now = Date.now();
   return data.cards
+    .filter((card) => !deck || card.deck === deck)
     .filter((card) => {
       const dueTime = Date.parse(card.dueAt);
       return Number.isFinite(dueTime) && dueTime <= now;
@@ -89,70 +154,109 @@ function getDueCards() {
     .sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt));
 }
 
-function showToast(message) {
+function showToast(message, action) {
   toast.textContent = message;
+  if (action) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "toast-action";
+    button.textContent = action.label;
+    button.addEventListener("click", () => {
+      toast.classList.remove("show");
+      action.run();
+    });
+    toast.append(button);
+  }
+  toast.classList.toggle("has-action", Boolean(action));
   toast.classList.add("show");
   window.clearTimeout(showToast.timeout);
-  showToast.timeout = window.setTimeout(() => toast.classList.remove("show"), 2300);
+  showToast.timeout = window.setTimeout(() => toast.classList.remove("show"), action ? 6000 : 2300);
 }
 
 function renderStats() {
   const dueCount = getDueCards().length;
+  const today = localDate();
   dueStat.textContent = dueCount;
   dueNavCount.textContent = dueCount;
   totalStat.textContent = data.cards.length;
   todayStat.textContent = data.history.filter((entry) => entry.day === today).length;
+  document.querySelector("#headerDate").textContent = new Intl.DateTimeFormat("en", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+  }).format(new Date());
+}
+
+function deckNames() {
+  return [...new Set(data.cards.map((card) => card.deck))].sort((a, b) => a.localeCompare(b));
+}
+
+function fillDeckSelect(select, decks, selected) {
+  select.innerHTML = `<option value="">All subjects</option>${decks.map((deck) => `<option value="${escapeHtml(deck)}">${escapeHtml(deck)}</option>`).join("")}`;
+  select.value = decks.includes(selected) ? selected : "";
+}
+
+function ratingButton(card, rating, label, className = "") {
+  const days = rating === "again" ? 0 : schedule(card, rating).interval;
+  const wait = rating === "again" ? "10 min" : `${days} ${days === 1 ? "day" : "days"}`;
+  return `<button class="rating-button ${className}" type="button" data-rating="${rating}" aria-label="${label}, review in ${wait}">${label}<span>${wait}</span></button>`;
 }
 
 function renderReview() {
-  const dueCards = getDueCards();
+  const hadFocus = reviewContent.contains(document.activeElement);
+  const decks = deckNames();
+  if (!decks.includes(reviewDeck)) reviewDeck = "";
+  fillDeckSelect(reviewDeckSelect, decks, reviewDeck);
+  reviewDeckSelect.classList.toggle("hidden", decks.length < 2);
+
+  const dueCards = getDueCards(reviewDeck);
   sessionCount.textContent = dueCards.length ? `${dueCards.length} ${dueCards.length === 1 ? "card" : "cards"} left` : "All caught up";
   if (!dueCards.length) {
     activeCardId = null;
     isFlipped = false;
+    const elsewhere = reviewDeck ? getDueCards().length : 0;
+    const title = elsewhere ? `All done in ${escapeHtml(reviewDeck)}.` : "Your mind can rest.";
+    const message = elsewhere
+      ? `${elsewhere} ${elsewhere === 1 ? "card is" : "cards are"} waiting in other subjects.`
+      : data.cards.length ? "You’ve reviewed everything due for now. Come back later and your next cards will be ready." : "Start with a few cards. They’ll come back just when you need to practice them.";
+    const buttonLabel = elsewhere ? "Review all subjects" : data.cards.length ? "Browse your library" : "Create your first cards";
     reviewContent.innerHTML = `
       <div class="review-empty">
         <span class="empty-flower" aria-hidden="true">✳</span>
-        <h3>Your mind can rest.</h3>
-        <p>${data.cards.length ? "You’ve reviewed everything due for now. Come back later and your next cards will be ready." : "Start with a few cards. They’ll come back just when you need to practice them."}</p>
-        <button class="primary-button" type="button" data-action="open-library">${data.cards.length ? "Browse your library" : "Create your first cards"} <span aria-hidden="true">↗</span></button>
+        <h3>${title}</h3>
+        <p>${message}</p>
+        <button class="primary-button" type="button" data-action="${elsewhere ? "all-decks" : "open-library"}">${buttonLabel} <span aria-hidden="true">↗</span></button>
       </div>`;
-    return;
+  } else {
+    let card = dueCards.find((item) => item.id === activeCardId);
+    if (!card) {
+      card = dueCards[0];
+      activeCardId = card.id;
+      isFlipped = false;
+    }
+    const cardIndex = dueCards.findIndex((item) => item.id === card.id) + 1;
+    reviewContent.innerHTML = `
+      <div class="review-wrap">
+        <button class="flashcard ${isFlipped ? "flipped" : ""}" type="button" data-action="flip" aria-pressed="${isFlipped}" aria-label="${isFlipped ? "Show question" : "Reveal answer"}">
+          <span class="card-topline"><span class="deck-leaf" aria-hidden="true">✳</span>${escapeHtml(card.deck)} <span aria-hidden="true">·</span> ${cardIndex} of ${dueCards.length}</span>
+          <span class="flashcard-text">${escapeHtml(isFlipped ? card.answer : card.question)}</span>
+          <span class="flip-hint">${isFlipped ? "Answer · click to see question" : "Think of your answer, then tap to reveal"}</span>
+        </button>
+        ${isFlipped ? `
+          <div class="rating-row" aria-label="How well did you remember?">
+            ${ratingButton(card, "again", "Again", "again")}
+            ${ratingButton(card, "hard", "Hard")}
+            ${ratingButton(card, "good", "Good", "good")}
+            ${ratingButton(card, "easy", "Easy", "easy")}
+          </div>` : "" }
+      </div>`;
   }
-
-  let card = dueCards.find((item) => item.id === activeCardId);
-  if (!card) {
-    card = dueCards[0];
-    activeCardId = card.id;
-    isFlipped = false;
-  }
-  const cardIndex = dueCards.findIndex((item) => item.id === card.id) + 1;
-  reviewContent.innerHTML = `
-    <div class="review-wrap">
-      <button class="flashcard ${isFlipped ? "flipped" : ""}" type="button" data-action="flip" aria-pressed="${isFlipped}" aria-label="${isFlipped ? "Show question" : "Reveal answer"}">
-        <span class="card-topline"><span class="deck-leaf" aria-hidden="true">✳</span>${escapeHtml(card.deck)} <span aria-hidden="true">·</span> ${cardIndex} of ${dueCards.length}</span>
-        <span class="flashcard-text">${escapeHtml(isFlipped ? card.answer : card.question)}</span>
-        <span class="flip-hint">${isFlipped ? "Answer · click to see question" : "Think of your answer, then tap to reveal"}</span>
-      </button>
-      ${isFlipped ? `
-        <div class="rating-row" aria-label="How well did you remember?">
-          <button class="rating-button again" type="button" data-rating="again" aria-label="Again, review in ten minutes">Again<span>10 min</span></button>
-          <button class="rating-button" type="button" data-rating="hard" aria-label="Hard, review tomorrow">Hard<span>1 day</span></button>
-          <button class="rating-button good" type="button" data-rating="good" aria-label="Good, schedule next review">Good<span>${card.interval > 0 ? `${Math.max(1, Math.round(card.interval * card.ease))} days` : "1 day"}</span></button>
-          <button class="rating-button easy" type="button" data-rating="easy" aria-label="Easy, schedule farther out">Easy<span>${card.interval > 0 ? `${Math.max(4, Math.round(card.interval * card.ease * 1.3))} days` : "4 days"}</span></button>
-        </div>` : "" }
-    </div>`;
-}
-
-function renderDeckFilter() {
-  const selected = deckFilter.value;
-  const decks = [...new Set(data.cards.map((card) => card.deck))].sort((a, b) => a.localeCompare(b));
-  deckFilter.innerHTML = `<option value="">All subjects</option>${decks.map((deck) => `<option value="${escapeHtml(deck)}">${escapeHtml(deck)}</option>`).join("")}`;
-  if (decks.includes(selected)) deckFilter.value = selected;
+  // Re-rendering replaces the focused button, so hand focus back to keyboard users.
+  if (hadFocus) reviewContent.querySelector(".flashcard, .primary-button")?.focus({ preventScroll: true });
 }
 
 function renderLibrary() {
-  renderDeckFilter();
+  fillDeckSelect(deckFilter, deckNames(), deckFilter.value);
   const query = searchInput.value.trim().toLocaleLowerCase();
   const deck = deckFilter.value;
   const filtered = data.cards
@@ -172,7 +276,10 @@ function renderLibrary() {
         <p class="library-answer">${escapeHtml(card.answer)}</p>
         <p class="library-card-meta">${card.reviews} ${card.reviews === 1 ? "review" : "reviews"} · ${card.lapses} ${card.lapses === 1 ? "reset" : "resets"} · ${Date.parse(card.dueAt) <= Date.now() ? "Due now" : `Next review ${new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(new Date(card.dueAt))}`}</p>
       </div>
-      <button class="delete-card" type="button" data-action="delete-card" aria-label="Delete card: ${escapeHtml(card.question)}" title="Delete card">×</button>
+      <div class="library-card-actions">
+        <button class="card-action" type="button" data-action="edit-card" aria-label="Edit card: ${escapeHtml(card.question)}" title="Edit card">✎</button>
+        <button class="card-action delete-card" type="button" data-action="delete-card" aria-label="Delete card: ${escapeHtml(card.question)}" title="Delete card">×</button>
+      </div>
     </article>`).join("");
 }
 
@@ -185,7 +292,7 @@ function renderProgress() {
       key,
       label: new Intl.DateTimeFormat("en", { weekday: "short" }).format(date).slice(0, 1),
       count: data.history.filter((entry) => entry.day === key).length,
-      isToday: key === today,
+      isToday: key === localDate(),
     };
   });
   const peak = Math.max(1, ...days.map((day) => day.count));
@@ -224,6 +331,16 @@ function render() {
   renderReview();
   renderLibrary();
   renderProgress();
+  lastSignature = dueSignature();
+}
+
+function dueSignature() {
+  return `${localDate()}|${getDueCards().map((card) => card.id).join()}`;
+}
+
+// Cards become due, and days roll over, while the app sits open.
+function refreshIfChanged() {
+  if (dueSignature() !== lastSignature) render();
 }
 
 function switchView(view) {
@@ -256,35 +373,19 @@ function addCard(deck, question, answer) {
 }
 
 function rateCard(rating) {
-  if (!isFlipped || !activeCardId) return;
+  if (!isFlipped || !activeCardId || !RATINGS.includes(rating)) return;
   const card = data.cards.find((item) => item.id === activeCardId);
   if (!card) return;
   const now = new Date();
+  const next = schedule(card, rating, now);
+  card.interval = next.interval;
+  card.ease = next.ease;
+  card.dueAt = next.dueAt.toISOString();
   card.reviews += 1;
+  if (rating === "again") card.lapses += 1;
+  card.updatedAt = now.toISOString();
 
-  if (rating === "again") {
-    card.lapses += 1;
-    card.ease = Math.max(1.3, card.ease - 0.2);
-    card.dueAt = new Date(now.getTime() + 10 * 60 * 1000).toISOString();
-  } else if (rating === "hard") {
-    card.interval = Math.max(1, Math.round(Math.max(1, card.interval) * 1.2));
-    card.ease = Math.max(1.3, card.ease - 0.15);
-    now.setDate(now.getDate() + card.interval);
-    card.dueAt = now.toISOString();
-  } else if (rating === "good") {
-    card.interval = card.interval < 1 ? 1 : Math.max(1, Math.round(card.interval * card.ease));
-    now.setDate(now.getDate() + card.interval);
-    card.dueAt = now.toISOString();
-  } else if (rating === "easy") {
-    card.interval = card.interval < 1 ? 4 : Math.max(4, Math.round(card.interval * card.ease * 1.3));
-    card.ease = Math.min(3, card.ease + 0.15);
-    now.setDate(now.getDate() + card.interval);
-    card.dueAt = now.toISOString();
-  } else {
-    return;
-  }
-
-  data.history.push({ day: today, cardId: card.id, deck: card.deck, rating, at: new Date().toISOString() });
+  data.history.push({ day: localDate(now), cardId: card.id, deck: card.deck, rating, at: now.toISOString() });
   saveData();
   activeCardId = null;
   isFlipped = false;
@@ -292,23 +393,114 @@ function rateCard(rating) {
   showToast(rating === "again" ? "We’ll bring this one back in 10 minutes." : "Review saved. Nice work.");
 }
 
+function setFormMode() {
+  document.querySelector("#formEyebrow").textContent = editingId ? "EDIT A FLASHCARD" : "ADD A FLASHCARD";
+  document.querySelector("#formTitle").textContent = editingId ? "Tend this idea" : "Plant a new idea";
+  document.querySelector("#submitLabel").textContent = editingId ? "Save changes" : "Add to library";
+  document.querySelector("#cancelEdit").classList.toggle("hidden", !editingId);
+}
+
+function startEdit(card) {
+  if (!editingId) deckBeforeEdit = deckInput.value;
+  editingId = card.id;
+  deckInput.value = card.deck;
+  questionInput.value = card.question;
+  answerInput.value = card.answer;
+  setFormMode();
+  questionInput.focus({ preventScroll: true });
+  cardForm.closest(".create-card").scrollIntoView({ block: "nearest" });
+}
+
+function endEdit() {
+  editingId = null;
+  cardForm.reset();
+  deckInput.value = deckBeforeEdit;
+  setFormMode();
+}
+
+function deleteCard(card) {
+  const index = data.cards.indexOf(card);
+  data.cards.splice(index, 1);
+  if (activeCardId === card.id) activeCardId = null;
+  if (editingId === card.id) endEdit();
+  saveData();
+  render();
+  showToast("Card removed.", {
+    label: "Undo",
+    run: () => {
+      if (data.cards.some((item) => item.id === card.id)) return;
+      data.cards.splice(Math.min(index, data.cards.length), 0, card);
+      saveData();
+      render();
+      showToast("Card restored.");
+    },
+  });
+}
+
+// Importing the same backup twice must not duplicate anything.
+function mergeBackup(backup) {
+  const byId = new Map(data.cards.map((card) => [card.id, card]));
+  let added = 0;
+  let updated = 0;
+  backup.cards.filter(isCard).forEach((raw) => {
+    const card = normalizeCard(raw);
+    const current = raw.id
+      ? byId.get(card.id)
+      : data.cards.find((item) => item.deck === card.deck && item.question === card.question && item.answer === card.answer);
+    if (!current) {
+      data.cards.push(card);
+      byId.set(card.id, card);
+      added += 1;
+      return;
+    }
+    const newer = card.updatedAt || current.updatedAt
+      ? (card.updatedAt || "") > (current.updatedAt || "")
+      : card.reviews > current.reviews;
+    if (newer) {
+      Object.assign(current, card, { id: current.id });
+      updated += 1;
+    }
+  });
+
+  const entryKey = (entry) => `${entry.cardId || ""}|${entry.at || entry.day}|${entry.rating || ""}`;
+  const seen = new Set(data.history.map(entryKey));
+  const cardIds = new Set(data.cards.map((card) => card.id));
+  const history = Array.isArray(backup.history) ? backup.history : [];
+  data.history.push(...history.filter((entry) => entry && typeof entry.day === "string"
+    && (!entry.cardId || cardIds.has(String(entry.cardId))) && !seen.has(entryKey(entry))));
+  return { added, updated };
+}
+
 document.querySelectorAll(".nav-item").forEach((button) => {
   button.addEventListener("click", () => switchView(button.dataset.view));
 });
 
-document.querySelector("#cardForm").addEventListener("submit", (event) => {
+cardForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  const deck = document.querySelector("#deckInput").value.trim() || "General";
-  const question = document.querySelector("#questionInput").value.trim();
-  const answer = document.querySelector("#answerInput").value.trim();
+  const deck = deckInput.value.trim() || "General";
+  const question = questionInput.value.trim();
+  const answer = answerInput.value.trim();
   if (!question || !answer) return;
+  const edited = editingId && data.cards.find((item) => item.id === editingId);
+  if (edited) {
+    Object.assign(edited, { deck, question, answer, updatedAt: new Date().toISOString() });
+    saveData();
+    endEdit();
+    render();
+    showToast("Card updated.");
+    return;
+  }
   addCard(deck, question, answer);
   saveData();
-  event.currentTarget.reset();
-  document.querySelector("#deckInput").value = deck;
+  editingId = null;
+  setFormMode();
+  cardForm.reset();
+  deckInput.value = deck;
   switchView("library");
   showToast("Card planted. It’s ready when you are.");
 });
+
+document.querySelector("#cancelEdit").addEventListener("click", endEdit);
 
 document.querySelector("#bulkButton").addEventListener("click", () => {
   const lines = document.querySelector("#bulkInput").value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -339,6 +531,9 @@ reviewContent.addEventListener("click", (event) => {
   if (action === "flip") {
     isFlipped = !isFlipped;
     renderReview();
+  } else if (action === "all-decks") {
+    reviewDeck = "";
+    renderReview();
   } else if (action === "open-library") {
     switchView("library");
     if (!data.cards.length) document.querySelector("#questionInput").focus();
@@ -348,22 +543,26 @@ reviewContent.addEventListener("click", (event) => {
 });
 
 cardList.addEventListener("click", (event) => {
-  const button = event.target.closest('[data-action="delete-card"]');
+  const button = event.target.closest("[data-action]");
   if (!button) return;
-  const cardElement = button.closest(".library-card");
-  const card = data.cards.find((item) => item.id === cardElement.dataset.id);
+  const id = button.closest(".library-card").dataset.id;
+  const card = data.cards.find((item) => item.id === id);
   if (!card) return;
-  data.cards = data.cards.filter((item) => item.id !== card.id);
-  if (activeCardId === card.id) activeCardId = null;
-  saveData();
-  render();
-  showToast("Card removed from your library.");
+  if (button.dataset.action === "edit-card") startEdit(card);
+  if (button.dataset.action === "delete-card") deleteCard(card);
+});
+
+reviewDeckSelect.addEventListener("change", () => {
+  reviewDeck = reviewDeckSelect.value;
+  activeCardId = null;
+  isFlipped = false;
+  renderReview();
 });
 
 searchInput.addEventListener("input", renderLibrary);
 deckFilter.addEventListener("change", renderLibrary);
 
-document.querySelector("#exportButton").addEventListener("click", () => {
+function exportBackup() {
   const blob = new Blob([JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), ...data }, null, 2)], { type: "application/json" });
   const link = document.createElement("a");
   const url = URL.createObjectURL(blob);
@@ -372,43 +571,22 @@ document.querySelector("#exportButton").addEventListener("click", () => {
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   showToast("Backup downloaded.");
+}
+
+document.querySelectorAll("[data-backup]").forEach((button) => {
+  button.addEventListener("click", () => (button.dataset.backup === "export" ? exportBackup() : importInput.click()));
 });
 
-document.querySelector("#importInput").addEventListener("change", async (event) => {
+importInput.addEventListener("change", async (event) => {
   const [file] = event.target.files || [];
   if (!file) return;
   try {
     const parsed = JSON.parse(await file.text());
     if (!parsed || !Array.isArray(parsed.cards)) throw new Error("This file is not a Recall Garden backup.");
-    const existingIds = new Set(data.cards.map((card) => card.id));
-    const imported = parsed.cards.filter((card) => card && typeof card.question === "string" && typeof card.answer === "string");
-    const seenIds = new Set(existingIds);
-    const newCards = imported.map((card) => {
-      let id = String(card.id || createId());
-      if (seenIds.has(id)) id = createId();
-      seenIds.add(id);
-      return {
-        id,
-        deck: typeof card.deck === "string" && card.deck.trim() ? card.deck.trim() : "General",
-        question: card.question,
-        answer: card.answer,
-        dueAt: normalizeDueAt(card.dueAt),
-        interval: Math.max(0, Number(card.interval) || 0),
-        ease: Math.min(3, Math.max(1.3, Number(card.ease) || 2.5)),
-        reviews: Math.max(0, Number(card.reviews) || 0),
-        lapses: Math.max(0, Number(card.lapses) || 0),
-        createdAt: card.createdAt || new Date().toISOString(),
-      };
-    });
-    const importedIds = new Set(newCards.map((card) => card.id));
-    const importedHistory = Array.isArray(parsed.history)
-      ? parsed.history.filter((entry) => entry && typeof entry.day === "string" && (!entry.cardId || existingIds.has(String(entry.cardId)) || importedIds.has(String(entry.cardId))))
-      : [];
-    data.cards.push(...newCards);
-    data.history.push(...importedHistory);
+    const { added, updated } = mergeBackup(parsed);
     saveData();
     render();
-    showToast(`${newCards.length} ${newCards.length === 1 ? "card" : "cards"} imported.`);
+    showToast(added || updated ? `${added} added · ${updated} updated` : "Already up to date.");
   } catch (error) {
     showToast(error instanceof SyntaxError ? "That file isn’t valid JSON." : error.message || "Couldn’t import that backup.");
   } finally {
@@ -417,29 +595,36 @@ document.querySelector("#importInput").addEventListener("change", async (event) 
 });
 
 document.addEventListener("keydown", (event) => {
-  if (currentView !== "review" || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (currentView !== "review" || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
   if (event.target.matches("input, textarea, select")) return;
   const insideReview = event.target.closest(".review-wrap");
   const pageBody = event.target === document.body || event.target === document.documentElement;
   if (!insideReview && !pageBody) return;
   if (event.code === "Space" && (pageBody || event.target.closest('[data-action="flip"]'))) {
     event.preventDefault();
-    if (getDueCards().length) {
+    if (getDueCards(reviewDeck).length) {
       isFlipped = !isFlipped;
       renderReview();
     }
   }
-  if (isFlipped && ["Digit1", "Digit2", "Digit3", "Digit4"].includes(event.code)) {
-    rateCard(["again", "hard", "good", "easy"][Number(event.code.slice(-1)) - 1]);
+  if (isFlipped && /^(Digit|Numpad)[1-4]$/.test(event.code)) {
+    rateCard(RATINGS[Number(event.code.slice(-1)) - 1]);
   }
 });
 
-document.querySelector("#headerDate").textContent = new Intl.DateTimeFormat("en", {
-  weekday: "long",
-  month: "long",
-  day: "numeric",
-}).format(new Date());
+window.addEventListener("storage", (event) => {
+  // Another tab saved; reload so this one doesn't overwrite it.
+  if (event.key !== STORAGE_KEY && event.key !== null) return;
+  data = loadData();
+  render();
+});
+window.setInterval(refreshIfChanged, 30_000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshIfChanged();
+});
+
 render();
+if (loadNotice) showToast(loadNotice);
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
