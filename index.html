@@ -33,9 +33,8 @@
 
         <div class="sidebar-bottom">
           <div class="privacy-note"><span aria-hidden="true">⌑</span><span>Your study data stays<br />on this device.</span></div>
-          <button class="side-action" id="exportButton" type="button">↗ <span>Export backup</span></button>
-          <label class="side-action import-label" for="importInput">↙ <span>Import backup</span></label>
-          <input id="importInput" type="file" accept="application/json,.json" hidden />
+          <button class="side-action" type="button" data-backup="export">↗ <span>Export backup</span></button>
+          <button class="side-action" type="button" data-backup="import">↙ <span>Import backup</span></button>
           <p class="version-label">A little practice, often.</p>
         </div>
       </aside>
@@ -71,7 +70,10 @@
         <section class="view-panel" id="reviewView" aria-label="Review cards">
           <div class="panel-heading">
             <div><p class="eyebrow">DAILY PRACTICE</p><h2>Today's review</h2></div>
-            <span class="session-count" id="sessionCount"></span>
+            <div class="panel-actions">
+              <select class="deck-select hidden" id="reviewDeck" aria-label="Subject to review"></select>
+              <span class="session-count" id="sessionCount"></span>
+            </div>
           </div>
           <div id="reviewContent"></div>
         </section>
@@ -90,8 +92,8 @@
               <div class="card-list" id="cardList"></div>
             </div>
             <aside class="create-card">
-              <p class="eyebrow">ADD A FLASHCARD</p>
-              <h3>Plant a new idea</h3>
+              <p class="eyebrow" id="formEyebrow">ADD A FLASHCARD</p>
+              <h3 id="formTitle">Plant a new idea</h3>
               <form id="cardForm">
                 <label for="deckInput">Subject or deck</label>
                 <input id="deckInput" type="text" maxlength="40" placeholder="e.g. Biology" value="General" />
@@ -99,7 +101,8 @@
                 <textarea id="questionInput" maxlength="500" placeholder="What do you want to remember?" required></textarea>
                 <label for="answerInput">Answer</label>
                 <textarea id="answerInput" maxlength="1000" placeholder="Write the answer in your own words..." required></textarea>
-                <button class="primary-button" type="submit">Add to library <span aria-hidden="true">↗</span></button>
+                <button class="primary-button" type="submit"><span id="submitLabel">Add to library</span> <span aria-hidden="true">↗</span></button>
+                <button class="secondary-button hidden" id="cancelEdit" type="button">Cancel</button>
               </form>
               <details class="bulk-import">
                 <summary>Make cards from notes</summary>
@@ -108,6 +111,10 @@
                 <button class="secondary-button" id="bulkButton" type="button">Create cards</button>
               </details>
             </aside>
+          </div>
+          <div class="mobile-backup">
+            <button class="secondary-button" type="button" data-backup="export">Export backup</button>
+            <button class="secondary-button" type="button" data-backup="import">Import backup</button>
           </div>
         </section>
 
@@ -135,6 +142,7 @@
       </section>
     </main>
 
+    <input id="importInput" type="file" accept="application/json,.json" hidden />
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="app.js"></script>
   </body>

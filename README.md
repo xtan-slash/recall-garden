@@ -14,7 +14,7 @@ Open [http://localhost:4174](http://localhost:4174).
 
 ## Make cards quickly
 
-Add cards one at a time in **Library**, or paste multiple lines in this format:
+Add, edit, or delete cards in **Library** (a delete can be undone for a few seconds), or paste multiple lines in this format:
 
 ```text
 What is a closure? :: A function that retains access to its lexical scope.
@@ -23,9 +23,9 @@ What does HTTP 404 mean? :: The requested resource was not found.
 
 ## Study
 
-Open **Review**, reveal the answer, then choose Again, Hard, Good, or Easy. Each rating adjusts the next review date. Press Space to reveal an answer and keys 1–4 to rate it.
+Open **Review**, reveal the answer, then choose Again, Hard, Good, or Easy. Each rating adjusts the next review date; **Again** restarts the card’s intervals. With two or more subjects, you can review one at a time. Press Space to reveal an answer and keys 1–4 to rate it.
 
-Export a JSON backup from the sidebar. Import it on another device to move your collection; data is otherwise stored only in this browser.
+Export a JSON backup from the sidebar (on a phone, from the bottom of **Library**). Import it on another device to move your collection. Importing merges by card, so the same backup never creates duplicates. Data is otherwise stored only in this browser.
 
 ## Privacy
 
